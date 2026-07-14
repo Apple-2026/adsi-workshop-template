@@ -1,0 +1,1266 @@
+openapi: 3.0.3
+info:
+  title: 勤怠管理 API
+  version: 1.0.0
+  description: 勤怠管理アプリケーションの REST API 契約
+
+servers:
+  - url: /api
+    description: アプリケーション API
+
+tags:
+  - name: auth
+    description: 認証
+  - name: attendance
+    description: 打刻・勤怠履歴
+  - name: requests
+    description: 修正申請・休暇申請
+  - name: approvals
+    description: 承認（上長）
+  - name: manager
+    description: 部下勤怠一覧（上長）
+  - name: admin-employees
+    description: 社員管理（管理者）
+  - name: admin-departments
+    description: 部署管理（管理者）
+  - name: admin-monthly
+    description: 月次集計（管理者）
+  - name: paid-leave
+    description: 有休残日数
+
+paths:
+  # ─────────────────────────────────────────────
+  # 認証
+  # ─────────────────────────────────────────────
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: ログイン
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: ログイン成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          description: 認証失敗
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: ログアウト
+      responses:
+        '204':
+          description: ログアウト成功
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: 現在のログインユーザー情報
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          description: 未認証
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ─────────────────────────────────────────────
+  # 打刻
+  # ─────────────────────────────────────────────
+  /attendance/clock-in:
+    post:
+      tags: [attendance]
+      summary: 出勤打刻
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClockRequest'
+      responses:
+        '201':
+          description: 打刻成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeRecordResponse'
+        '409':
+          description: 未退勤レコードが存在する（退勤が先）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attendance/clock-out:
+    post:
+      tags: [attendance]
+      summary: 退勤打刻
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClockRequest'
+      responses:
+        '200':
+          description: 打刻成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeRecordResponse'
+        '409':
+          description: 出勤打刻がない
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /attendance/today:
+    get:
+      tags: [attendance]
+      summary: 本日の打刻記録一覧
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodayAttendanceResponse'
+
+  /attendance/history:
+    get:
+      tags: [attendance]
+      summary: 月別勤怠一覧
+      parameters:
+        - name: yearMonth
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2026-07'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonthlyHistoryResponse'
+
+  /attendance/history/export:
+    get:
+      tags: [attendance]
+      summary: 勤怠履歴 CSV エクスポート
+      parameters:
+        - name: yearMonth
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+      responses:
+        '200':
+          description: CSV ファイル
+          content:
+            text/csv:
+              schema:
+                type: string
+
+  # ─────────────────────────────────────────────
+  # 申請
+  # ─────────────────────────────────────────────
+  /requests:
+    post:
+      tags: [requests]
+      summary: 申請作成（勤怠修正/休暇/休暇修正）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRequestBody'
+      responses:
+        '201':
+          description: 申請作成成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestResponse'
+        '400':
+          description: バリデーションエラー
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 月次確定済み / 有休残日数不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags: [requests]
+      summary: 自分の申請一覧
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/RequestStatus'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestListResponse'
+
+  # ─────────────────────────────────────────────
+  # 承認（上長）
+  # ─────────────────────────────────────────────
+  /approvals/pending:
+    get:
+      tags: [approvals]
+      summary: 未処理申請一覧
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalListResponse'
+        '403':
+          description: 上長権限なし
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /approvals/{requestId}/approve:
+    post:
+      tags: [approvals]
+      summary: 承認
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 承認成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestResponse'
+        '404':
+          description: 申請が見つからない
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /approvals/{requestId}/reject:
+    post:
+      tags: [approvals]
+      summary: 差し戻し
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 差し戻し成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestResponse'
+
+  # ─────────────────────────────────────────────
+  # 部下勤怠一覧（上長）
+  # ─────────────────────────────────────────────
+  /manager/subordinates/today:
+    get:
+      tags: [manager]
+      summary: 本日の部下出勤状況
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubordinatesTodayResponse'
+
+  /manager/subordinates/{employeeId}/history:
+    get:
+      tags: [manager]
+      summary: 部下の月別勤怠
+      parameters:
+        - name: employeeId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: yearMonth
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+      responses:
+        '200':
+          description: 成功（MonthlyHistoryResponse と同じ形式）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonthlyHistoryResponse'
+
+  # ─────────────────────────────────────────────
+  # 社員管理（管理者）
+  # ─────────────────────────────────────────────
+  /admin/employees:
+    get:
+      tags: [admin-employees]
+      summary: 社員一覧
+      parameters:
+        - name: includeInactive
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeListResponse'
+    post:
+      tags: [admin-employees]
+      summary: 社員登録
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEmployeeRequest'
+      responses:
+        '201':
+          description: 登録成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeResponse'
+        '400':
+          description: バリデーションエラー
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: メールアドレス重複
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/employees/{id}:
+    put:
+      tags: [admin-employees]
+      summary: 社員更新
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEmployeeRequest'
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeResponse'
+        '404':
+          description: 社員が見つからない
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: メールアドレス重複 / 楽観ロック競合
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [admin-employees]
+      summary: 退職処理（論理削除）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: 退職処理成功
+        '404':
+          description: 社員が見つからない
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ─────────────────────────────────────────────
+  # 部署管理（管理者）
+  # ─────────────────────────────────────────────
+  /admin/departments:
+    get:
+      tags: [admin-departments]
+      summary: 部署一覧
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentListResponse'
+    post:
+      tags: [admin-departments]
+      summary: 部署作成
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDepartmentRequest'
+      responses:
+        '201':
+          description: 作成成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentResponse'
+        '409':
+          description: 部署名重複
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/departments/{id}:
+    put:
+      tags: [admin-departments]
+      summary: 部署更新
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDepartmentRequest'
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentResponse'
+        '404':
+          description: 部署が見つからない
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [admin-departments]
+      summary: 部署削除
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: 削除成功
+        '404':
+          description: 部署が見つからない
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 所属社員が存在するため削除不可
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ─────────────────────────────────────────────
+  # 月次集計（管理者）
+  # ─────────────────────────────────────────────
+  /admin/monthly-summary:
+    get:
+      tags: [admin-monthly]
+      summary: 全社員の月次集計一覧
+      parameters:
+        - name: yearMonth
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonthlySummaryListResponse'
+
+  /admin/monthly-summary/confirm:
+    post:
+      tags: [admin-monthly]
+      summary: 月次確定
+      parameters:
+        - name: yearMonth
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+      responses:
+        '200':
+          description: 確定成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonthlySummaryConfirmResponse'
+        '409':
+          description: 既に確定済み
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/monthly-summary/export:
+    get:
+      tags: [admin-monthly]
+      summary: 月次集計エクスポート（CSV/PDF）
+      parameters:
+        - name: yearMonth
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [csv, pdf]
+      responses:
+        '200':
+          description: ファイルダウンロード
+          content:
+            text/csv:
+              schema:
+                type: string
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+
+  # ─────────────────────────────────────────────
+  # 有休残日数
+  # ─────────────────────────────────────────────
+  /paid-leave/balance:
+    get:
+      tags: [paid-leave]
+      summary: 自分の有休残日数
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaidLeaveBalanceResponse'
+
+# ═══════════════════════════════════════════════
+# スキーマ定義
+# ═══════════════════════════════════════════════
+components:
+  schemas:
+    # ── 共通 ──
+    ErrorResponse:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          example: VALIDATION_ERROR
+        message:
+          type: string
+          example: 入力内容を確認してください
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+                example: email
+              message:
+                type: string
+                example: 必須です
+
+    # ── Enum ──
+    Role:
+      type: string
+      enum: [EMPLOYEE, MANAGER, ADMIN]
+
+    RequestType:
+      type: string
+      enum: [ATTENDANCE_CORRECTION, LEAVE, LEAVE_MODIFICATION]
+
+    RequestStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED]
+
+    LeaveType:
+      type: string
+      enum: [FULL_DAY, AM_HALF, PM_HALF]
+
+    AttendanceStatus:
+      type: string
+      enum: [NORMAL, CLOCK_OUT_MISSING, LEAVE, AM_HALF_LEAVE, PM_HALF_LEAVE, ABSENT, HOLIDAY]
+
+    SubordinateStatus:
+      type: string
+      enum: [WORKING, NOT_CLOCKED_IN, LEFT]
+
+    # ── 認証 ──
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: tanaka@example.com
+        password:
+          type: string
+          minLength: 8
+          example: password123
+
+    UserResponse:
+      type: object
+      required: [id, name, email, role, isManager, primaryDepartment]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        name:
+          type: string
+          example: 田中太郎
+        email:
+          type: string
+          format: email
+          example: tanaka@example.com
+        role:
+          $ref: '#/components/schemas/Role'
+        isManager:
+          type: boolean
+          example: false
+        primaryDepartment:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 1
+            name:
+              type: string
+              example: 開発部
+
+    # ── 打刻 ──
+    ClockRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          maxLength: 500
+          example: 遅刻：電車遅延のため
+
+    TimeRecordResponse:
+      type: object
+      required: [id, date, clockIn]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        date:
+          type: string
+          format: date
+          example: '2026-07-14'
+        clockIn:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:05:00'
+        clockOut:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-07-14T18:30:00'
+        comment:
+          type: string
+          nullable: true
+          example: 遅刻：電車遅延のため
+
+    TodayAttendanceResponse:
+      type: object
+      required: [records, canClockIn, canClockOut]
+      properties:
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimeRecordResponse'
+        canClockIn:
+          type: boolean
+          example: false
+        canClockOut:
+          type: boolean
+          example: true
+
+    # ── 勤怠履歴 ──
+    MonthlyHistoryResponse:
+      type: object
+      required: [yearMonth, records, summary]
+      properties:
+        yearMonth:
+          type: string
+          example: '2026-07'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/DailyRecord'
+        summary:
+          $ref: '#/components/schemas/MonthlySummaryBrief'
+
+    DailyRecord:
+      type: object
+      required: [date, status]
+      properties:
+        date:
+          type: string
+          format: date
+          example: '2026-07-01'
+        clockIn:
+          type: string
+          nullable: true
+          example: '09:00'
+        clockOut:
+          type: string
+          nullable: true
+          example: '18:30'
+        workingMinutes:
+          type: integer
+          nullable: true
+          example: 450
+        overtimeMinutes:
+          type: integer
+          nullable: true
+          example: 30
+        status:
+          $ref: '#/components/schemas/AttendanceStatus'
+
+    MonthlySummaryBrief:
+      type: object
+      required: [workingDays, totalWorkingMinutes, overtimeMinutes, absentDays]
+      properties:
+        workingDays:
+          type: integer
+          example: 15
+        totalWorkingMinutes:
+          type: integer
+          example: 6750
+        overtimeMinutes:
+          type: integer
+          example: 300
+        absentDays:
+          type: integer
+          example: 1
+
+    # ── 申請 ──
+    CreateRequestBody:
+      type: object
+      required: [type, targetDate]
+      properties:
+        type:
+          $ref: '#/components/schemas/RequestType'
+        targetDate:
+          type: string
+          format: date
+          example: '2026-07-10'
+        correctedClockIn:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+          nullable: true
+          example: '09:00'
+        correctedClockOut:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+          nullable: true
+          example: '18:00'
+        leaveType:
+          $ref: '#/components/schemas/LeaveType'
+        reason:
+          type: string
+          maxLength: 1000
+          nullable: true
+          example: 打刻忘れのため
+        originalRequestId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 休暇修正/キャンセル時の元申請ID
+
+    RequestResponse:
+      type: object
+      required: [id, type, status, targetDate, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 10
+        type:
+          $ref: '#/components/schemas/RequestType'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        targetDate:
+          type: string
+          format: date
+          example: '2026-07-10'
+        correctedClockIn:
+          type: string
+          nullable: true
+          example: '09:00'
+        correctedClockOut:
+          type: string
+          nullable: true
+          example: '18:00'
+        leaveType:
+          $ref: '#/components/schemas/LeaveType'
+        reason:
+          type: string
+          nullable: true
+        originalRequestId:
+          type: integer
+          format: int64
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-07-14T10:30:00'
+
+    RequestListResponse:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestResponse'
+
+    # ── 承認 ──
+    ApprovalRequestItem:
+      type: object
+      required: [id, employee, type, targetDate, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 10
+        employee:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 3
+            name:
+              type: string
+              example: 鈴木花子
+        type:
+          $ref: '#/components/schemas/RequestType'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        targetDate:
+          type: string
+          format: date
+          example: '2026-07-10'
+        correctedClockIn:
+          type: string
+          nullable: true
+          example: '09:00'
+        correctedClockOut:
+          type: string
+          nullable: true
+          example: '18:00'
+        leaveType:
+          $ref: '#/components/schemas/LeaveType'
+        reason:
+          type: string
+          nullable: true
+          example: 打刻忘れのため
+        createdAt:
+          type: string
+          format: date-time
+
+    ApprovalListResponse:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalRequestItem'
+
+    # ── 部下勤怠 ──
+    SubordinateToday:
+      type: object
+      required: [id, name, department, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 3
+        name:
+          type: string
+          example: 鈴木花子
+        department:
+          type: string
+          example: 開発部
+        clockIn:
+          type: string
+          nullable: true
+          example: '08:55'
+        clockOut:
+          type: string
+          nullable: true
+          example: null
+        status:
+          $ref: '#/components/schemas/SubordinateStatus'
+
+    SubordinatesTodayResponse:
+      type: object
+      required: [subordinates]
+      properties:
+        subordinates:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubordinateToday'
+
+    # ── 社員管理 ──
+    DepartmentAssignment:
+      type: object
+      required: [departmentId, isPrimary]
+      properties:
+        departmentId:
+          type: integer
+          format: int64
+          example: 1
+        isPrimary:
+          type: boolean
+          example: true
+
+    CreateEmployeeRequest:
+      type: object
+      required: [name, email, password, role, isManager, departments]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          example: 新入太郎
+        email:
+          type: string
+          format: email
+          example: shinnyu@example.com
+        password:
+          type: string
+          minLength: 8
+          example: initial123
+        role:
+          $ref: '#/components/schemas/Role'
+        isManager:
+          type: boolean
+          example: false
+        departments:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/DepartmentAssignment'
+
+    UpdateEmployeeRequest:
+      type: object
+      required: [name, email, role, isManager, departments]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          example: 新入太郎
+        email:
+          type: string
+          format: email
+          example: shinnyu@example.com
+        role:
+          $ref: '#/components/schemas/Role'
+        isManager:
+          type: boolean
+          example: false
+        departments:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/DepartmentAssignment'
+
+    EmployeeResponse:
+      type: object
+      required: [id, name, email, role, isManager, active, departments]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        name:
+          type: string
+          example: 田中太郎
+        email:
+          type: string
+          format: email
+          example: tanaka@example.com
+        role:
+          $ref: '#/components/schemas/Role'
+        isManager:
+          type: boolean
+          example: true
+        active:
+          type: boolean
+          example: true
+        departments:
+          type: array
+          items:
+            type: object
+            required: [id, name, isPrimary]
+            properties:
+              id:
+                type: integer
+                format: int64
+                example: 1
+              name:
+                type: string
+                example: 開発部
+              isPrimary:
+                type: boolean
+                example: true
+
+    EmployeeListResponse:
+      type: object
+      required: [employees]
+      properties:
+        employees:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmployeeResponse'
+
+    # ── 部署管理 ──
+    CreateDepartmentRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          example: 営業部
+        managerId:
+          type: integer
+          format: int64
+          nullable: true
+          example: 2
+
+    UpdateDepartmentRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          example: 営業部
+        managerId:
+          type: integer
+          format: int64
+          nullable: true
+          example: 2
+
+    DepartmentResponse:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        name:
+          type: string
+          example: 開発部
+        manager:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 2
+            name:
+              type: string
+              example: 田中太郎
+        employeeCount:
+          type: integer
+          example: 5
+
+    DepartmentListResponse:
+      type: object
+      required: [departments]
+      properties:
+        departments:
+          type: array
+          items:
+            $ref: '#/components/schemas/DepartmentResponse'
+
+    # ── 月次集計 ──
+    MonthlySummaryItem:
+      type: object
+      required: [employeeId, employeeName, department, workingDays, totalWorkingMinutes, overtimeMinutes, absentDays]
+      properties:
+        employeeId:
+          type: integer
+          format: int64
+          example: 1
+        employeeName:
+          type: string
+          example: 田中太郎
+        department:
+          type: string
+          example: 開発部
+        workingDays:
+          type: integer
+          example: 20
+        totalWorkingMinutes:
+          type: integer
+          example: 9600
+        overtimeMinutes:
+          type: integer
+          example: 630
+        absentDays:
+          type: integer
+          example: 0
+
+    MonthlySummaryListResponse:
+      type: object
+      required: [yearMonth, confirmed, summaries]
+      properties:
+        yearMonth:
+          type: string
+          example: '2026-07'
+        confirmed:
+          type: boolean
+          example: false
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+        summaries:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonthlySummaryItem'
+
+    MonthlySummaryConfirmResponse:
+      type: object
+      required: [yearMonth, confirmed, confirmedAt]
+      properties:
+        yearMonth:
+          type: string
+          example: '2026-07'
+        confirmed:
+          type: boolean
+          example: true
+        confirmedAt:
+          type: string
+          format: date-time
+          example: '2026-07-31T18:00:00'
+
+    # ── 有休 ──
+    PaidLeaveBalanceResponse:
+      type: object
+      required: [fiscalYear, grantedDays, usedDays, remainingDays]
+      properties:
+        fiscalYear:
+          type: integer
+          example: 2026
+        grantedDays:
+          type: integer
+          example: 20
+        usedDays:
+          type: number
+          format: double
+          example: 3.5
+        remainingDays:
+          type: number
+          format: double
+          example: 16.5
